@@ -1,8 +1,9 @@
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Avg, Q, Sum
-from django.db.models.functions import Coalesce
+from django.db.models import Avg, F, Prefetch, Q, Sum
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.contrib import messages
 from django.contrib.auth import login
 from django.contrib.auth.decorators import login_required
@@ -10,7 +11,7 @@ from django.core.paginator import Paginator
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 from .forms import CheckoutExtrasForm, CheckoutForm, RegisterForm, ReturnRequestForm, ReviewForm, TicketForm, WalletTopUpForm
-from .models import Article, Book, Category, Coupon, CouponRedemption, KebabAccount, KebabLedger, Membership, MembershipPlan, Order, OrderItem, Publisher, Review, StoreSetting, SupportTicket, ReturnRequest, ShippingRate, SummaryTopic, WalletAccount, WalletTransaction, WheelPrize
+from .models import Article, Book, BookShelf, BookShelfItem, Category, Coupon, CouponRedemption, KebabAccount, KebabLedger, Membership, MembershipPlan, Order, OrderItem, Publisher, Review, StorePage, StoreSetting, SupportTicket, ReturnRequest, ShippingRate, SummaryTopic, WalletAccount, WalletTransaction, WheelPrize, current_book_price_expression
 from .utils import normalize_phone
 from .wallet_services import award_kebab_for_order
 import secrets
@@ -34,10 +35,14 @@ def home(request):
             publisher_rows.append({"publisher": publisher, "books": rows})
     topics = SummaryTopic.objects.all()[:12]
     kebab_leaders = (KebabAccount.objects.select_related("user").filter(total_earned__gt=0).order_by("-total_earned", "-points")[:10])
+    custom_shelves = BookShelf.objects.filter(is_active=True).prefetch_related(
+        Prefetch("items", queryset=BookShelfItem.objects.select_related("book", "book__author", "book__publisher").order_by("position", "pk"))
+    )
     return render(request, "store/home.html", {
         "featured": Book.objects.filter(is_featured=True, stock__gt=0)[:8],
         "bestsellers": bestsellers,
         "newest": Book.objects.filter(stock__gt=0)[:8],
+        "custom_shelves": custom_shelves,
         "articles": Article.objects.filter(published=True)[:4],
         "free_summary": Article.objects.filter(published=True, premium=False).first(),
         "categories": Category.objects.filter(parent__isnull=True)[:8],
@@ -46,6 +51,10 @@ def home(request):
         "kebab_leaders": kebab_leaders,
         "settings": StoreSetting.load(),
     })
+
+def store_page_detail(request, slug):
+    page = get_object_or_404(StorePage.objects.prefetch_related("books__author", "books__publisher"), slug=slug, is_published=True)
+    return render(request, "store/custom_page.html", {"store_page": page, "page_books": page.books.filter(stock__gt=0)})
 
 def book_list(request):
     books = Book.objects.select_related("author", "publisher").all()
@@ -67,14 +76,15 @@ def book_list(request):
         books = books.filter(publication_year__gte=int(decade), publication_year__lte=int(decade) + 9)
     price_min = request.GET.get("min_price", "")
     price_max = request.GET.get("max_price", "")
-    if price_min.isdigit() or price_max.isdigit() or request.GET.get("sort") in ("cheap", "expensive"):
-        books = books.annotate(_current_price=Coalesce("sale_price", "price"))
+    needs_current_price = price_min.isdigit() or price_max.isdigit() or request.GET.get("sort") in ("cheap", "expensive") or request.GET.get("discounted") == "1"
+    if needs_current_price:
+        books = books.annotate(_current_price=current_book_price_expression())
     if price_min.isdigit(): books = books.filter(_current_price__gte=int(price_min))
     if price_max.isdigit(): books = books.filter(_current_price__lte=int(price_max))
     in_stock = request.GET.get("stock", "")
     if in_stock == "1": books = books.filter(stock__gt=0)
     if request.GET.get("discounted") == "1":
-        books = books.filter(sale_price__isnull=False).exclude(sale_price=0)
+        books = books.filter(_current_price__lt=F("price"))
     sort = request.GET.get("sort", "")
     if sort == "popular":
         books = books.annotate(sold_count=Sum("orderitem__quantity", filter=Q(orderitem__order__status__in=("paid", "preparing", "shipped", "delivered"))))
@@ -179,6 +189,8 @@ def cart_add(request, book_id):
         request.session["cart"] = cart
         messages.success(request, "کتاب به سبد خرید اضافه شد.")
     next_url = request.POST.get("next", "")
+    if not request.user.is_authenticated:
+        return redirect(f"{reverse('register')}?next=/cart/")
     if next_url.startswith("/") and not next_url.startswith("//"):
         return redirect(next_url)
     return redirect("cart")
@@ -459,8 +471,12 @@ def account(request):
 def register(request):
     form=RegisterForm(request.POST or None)
     if request.method=="POST" and form.is_valid():
-        user=form.save(); login(request,user); messages.success(request,"حساب شما ساخته شد."); return redirect("home")
-    return render(request,"registration/register.html",{"form":form})
+        user=form.save(); login(request,user); messages.success(request,"حساب شما ساخته شد.")
+        next_url = request.POST.get("next") or request.GET.get("next", "")
+        if next_url and url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()}, require_https=request.is_secure()):
+            return redirect(next_url)
+        return redirect("home")
+    return render(request,"registration/register.html",{"form":form,"next":request.GET.get("next", "")})
 
 
 def _kebab_context(request):

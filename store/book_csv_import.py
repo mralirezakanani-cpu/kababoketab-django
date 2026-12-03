@@ -15,6 +15,7 @@ from .models import Author, Book, Category, Publisher
 MAX_CSV_BYTES = 5 * 1024 * 1024
 ALIASES = {
     "title": ("title", "عنوان", "عنوان کتاب"),
+    "title_latin": ("title_latin", "عنوان لاتین", "اسم لاتین", "نام لاتین", "عنوان انگلیسی", "نام انگلیسی"),
     "slug": ("slug", "شناسه url"),
     "code": ("code", "کد کتاب", "شناسه کتاب"),
     "isbn": ("isbn", "شابک"),
@@ -28,6 +29,7 @@ ALIASES = {
     "stock": ("stock", "موجودی"),
     "weight_grams": ("weight_grams", "وزن", "وزن گرم", "وزن (گرم)"),
     "pages": ("pages", "تعداد صفحه", "صفحات"),
+    "volume_count": ("volume_count", "تعداد جلد", "تعداد مجلد"),
     "publication_year": ("publication_year", "سال انتشار شمسی", "سال شمسی"),
     "publication_year_gregorian": ("publication_year_gregorian", "سال انتشار میلادی", "سال میلادی"),
     "format_size": ("format_size", "قطع"),
@@ -39,10 +41,10 @@ ALIASES = {
 }
 HEADER_MAP = {alias.strip().casefold(): key for key, aliases in ALIASES.items() for alias in aliases}
 INTEGER_FIELDS = {
-    "price", "sale_price", "stock", "weight_grams", "pages", "publication_year",
+    "price", "sale_price", "stock", "weight_grams", "pages", "volume_count", "publication_year",
     "publication_year_gregorian", "edition_number", "diamonds_reward",
 }
-TEXT_FIELDS = {"title", "slug", "code", "isbn", "translator", "description", "format_size", "cover_type", "cover_url"}
+TEXT_FIELDS = {"title", "title_latin", "slug", "code", "isbn", "translator", "description", "format_size", "cover_type", "cover_url"}
 CLEAR = {"پاک شود", "حذف", "clear"}
 PERSIAN_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
 
@@ -173,6 +175,11 @@ def import_books_csv(uploaded_file):
                         continue
                     parsed = _number(value, field, line_number, nullable=field in {"sale_price", "pages", "publication_year", "publication_year_gregorian", "edition_number"})
                     setattr(book, field, parsed)
+
+                # The standard CSV price is the publisher's undiscounted list price.
+                # A non-empty legacy sale_price column remains an explicit per-book override.
+                if row.get("price", "").strip() and not row.get("sale_price", "").strip():
+                    book.sale_price = None
 
                 featured = row.get("is_featured", "").strip().casefold()
                 if featured:

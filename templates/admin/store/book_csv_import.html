@@ -1,7 +1,7 @@
 {% extends "admin/base_site.html" %}
 {% load i18n %}
 {% load static %}
-{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'admin/book-csv.css' %}">{% endblock %}
+{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'admin/book-csv.css' %}?v=20261203a">{% endblock %}
 {% block content %}
 <div id="content-main" class="kb-csv-import">
   <div class="kb-csv-panel">
@@ -12,6 +12,7 @@
       <li>برای ساخت کتاب تازه، عنوان، شابک یا کد، و قیمت لازم است. نویسنده، ناشر و دسته‌ها با نامشان پیدا یا ساخته می‌شوند.</li>
       <li>خانه‌های خالی اطلاعات فعلی را نگه می‌دارند. برای خالی‌کردن بعضی فیلدهای متنی، «پاک شود» بنویسید.</li>
       <li>برای چند موضوع، نام‌ها را در همان سلول با ویرگول فارسی «،» جدا کنید.</li>
+      <li>عنوان لاتین زیر عنوان فارسی در کارت و صفحهٔ کتاب نمایش داده می‌شود؛ تعداد جلد، سری چاپ و اطلاعات انتشار نیز در مشخصات کتاب ثبت می‌شوند.</li>
       <li>اگر حتی یک ردیف خطا داشته باشد، هیچ تغییری از آن فایل ذخیره نمی‌شود.</li>
       <li>حداکثر حجم فایل {{ max_upload_mb }} مگابایت است. فایل باید CSV با جداکنندهٔ ویرگول یا نقطه‌ویرگول باشد.</li>
     </ul>
@@ -24,6 +25,6 @@
     <input id="csv_file" type="file" name="csv_file" accept=".csv,text/csv" required>
     <button class="button default" type="submit">بررسی و واردکردن فایل</button>
   </form>
-  <p class="help">ستون‌های قابل‌شناسایی در قالب فارسی نمونه نوشته شده‌اند. عدد فارسی و لاتین پذیرفته می‌شود؛ قیمت‌ها را به تومان وارد کنید.</p>
+  <p class="help">ستون‌های قابل‌شناسایی در قالب فارسی نمونه نوشته شده‌اند. عدد فارسی و لاتین پذیرفته می‌شود؛ قیمت ستون «قیمت» را بدون تخفیف و به تومان وارد کنید. تخفیف بر اساس ناشر از پنل ناشرها تعیین می‌شود.</p>
 </div>
 {% endblock %}

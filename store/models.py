@@ -1,6 +1,11 @@
+from decimal import Decimal, ROUND_HALF_UP
+import re
+
 from django.conf import settings
-from django.core.validators import MinValueValidator, MaxValueValidator
+from django.core.validators import MinValueValidator, MaxValueValidator, RegexValidator
 from django.db import models
+from django.db.models import Case, When, F, Value, IntegerField, DecimalField, ExpressionWrapper
+from django.db.models.functions import Round
 from django.urls import reverse
 
 class Category(models.Model):
@@ -16,6 +21,13 @@ class Category(models.Model):
 class Publisher(models.Model):
     name = models.CharField("نام ناشر", max_length=160)
     slug = models.SlugField(unique=True, allow_unicode=True)
+    discount_percent = models.DecimalField(
+        "درصد تخفیف کتاب‌های این ناشر",
+        max_digits=5,
+        decimal_places=2,
+        default=0,
+        validators=[MinValueValidator(0), MaxValueValidator(100)],
+    )
     class Meta:
         ordering = ["name"]
         verbose_name = "ناشر"
@@ -34,6 +46,7 @@ class Author(models.Model):
 
 class Book(models.Model):
     title = models.CharField("عنوان", max_length=240)
+    title_latin = models.CharField("عنوان لاتین", max_length=240, blank=True)
     slug = models.SlugField(unique=True, allow_unicode=True)
     code = models.CharField("کد کتاب", max_length=40, blank=True)
     isbn = models.CharField("شابک", max_length=32, blank=True)
@@ -47,6 +60,7 @@ class Book(models.Model):
     stock = models.PositiveIntegerField("موجودی", default=0)
     weight_grams = models.PositiveIntegerField("وزن (گرم)", default=0)
     pages = models.PositiveIntegerField("تعداد صفحه", null=True, blank=True)
+    volume_count = models.PositiveSmallIntegerField("تعداد جلد", null=True, blank=True)
     publication_year = models.PositiveSmallIntegerField("سال انتشار شمسی", null=True, blank=True)
     publication_year_gregorian = models.PositiveSmallIntegerField("سال انتشار میلادی", null=True, blank=True)
     format_size = models.CharField("قطع", max_length=60, blank=True)
@@ -62,13 +76,63 @@ class Book(models.Model):
         verbose_name_plural = "کتاب‌ها"
     def __str__(self): return self.title
     @property
-    def current_price(self): return self.sale_price if self.sale_price is not None else self.price
+    def current_price(self):
+        if self.publisher_id and self.publisher.discount_percent > 0:
+            rate = self.publisher.discount_percent
+            discounted = Decimal(self.price) * (Decimal("100") - rate) / Decimal("100")
+            return int(discounted.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+        return self.sale_price if self.sale_price is not None else self.price
     @property
     def discount_amount(self): return max(0, self.price - self.current_price)
     @property
     def discount_percent(self):
+        if self.publisher_id and self.publisher.discount_percent > 0 and self.current_price < self.price:
+            return self.publisher.discount_percent.normalize()
         return round((self.price - self.current_price) * 100 / self.price) if self.price else 0
     def get_absolute_url(self): return reverse("book_detail", args=[self.slug])
+
+
+def current_book_price_expression():
+    discounted_price = Round(
+        ExpressionWrapper(
+            F("price") * (Value(100) - F("publisher__discount_percent")) / Value(100),
+            output_field=DecimalField(max_digits=15, decimal_places=4),
+        ),
+        precision=0,
+        output_field=IntegerField(),
+    )
+    return Case(
+        When(publisher__discount_percent__gt=0, then=discounted_price),
+        When(sale_price__isnull=False, then=F("sale_price")),
+        default=F("price"),
+        output_field=IntegerField(),
+    )
+
+class BookShelf(models.Model):
+    title = models.CharField("نام ردیف", max_length=120)
+    kicker = models.CharField("متن کوچک بالای عنوان", max_length=120, blank=True)
+    position = models.PositiveSmallIntegerField("ترتیب نمایش", default=0)
+    is_active = models.BooleanField("نمایش در سایت", default=True)
+
+    class Meta:
+        ordering = ["position", "pk"]
+        verbose_name = "ردیف کتاب صفحهٔ اصلی"
+        verbose_name_plural = "ردیف‌های کتاب صفحهٔ اصلی"
+
+    def __str__(self): return self.title
+
+class BookShelfItem(models.Model):
+    shelf = models.ForeignKey(BookShelf, on_delete=models.CASCADE, related_name="items", verbose_name="ردیف")
+    book = models.ForeignKey(Book, on_delete=models.CASCADE, related_name="curated_shelf_items", verbose_name="کتاب")
+    position = models.PositiveSmallIntegerField("ترتیب کتاب در ردیف", default=0)
+
+    class Meta:
+        ordering = ["position", "pk"]
+        constraints = [models.UniqueConstraint(fields=["shelf", "book"], name="unique_book_per_shelf")]
+        verbose_name = "کتاب در ردیف صفحهٔ اصلی"
+        verbose_name_plural = "کتاب‌ها در ردیف صفحهٔ اصلی"
+
+    def __str__(self): return f"{self.shelf}: {self.book}"
 
 class SupplierSource(models.Model):
     """A supplier catalog exposed as an authorized JSON or CSV feed."""
@@ -341,6 +405,11 @@ class StoreSetting(models.Model):
     """تنظیمات فروشگاه — فقط یک رکورد (pk=1) نگهداری می‌شود."""
     announcement = models.CharField("اعلان نوار بالا", max_length=300, blank=True, help_text="خالی باشد نمایش داده نمی‌شود")
     kebab_per_10000 = models.PositiveSmallIntegerField("سیخ کباب به‌ازای هر ۱۰٬۰۰۰ تومان خرید", default=1)
+    kebab_promo_enabled = models.BooleanField("نمایش معرفی سیخ کباب در صفحهٔ اصلی", default=True)
+    kebab_promo_kicker = models.CharField("متن کوچک معرفی سیخ کباب", max_length=120, default="امتیاز خرید، طعم خوشِ کتاب")
+    kebab_promo_title = models.CharField("عنوان معرفی سیخ کباب", max_length=180, default="با خرید کتاب، سیخ کباب جمع کن!")
+    kebab_promo_text = models.CharField("توضیح معرفی سیخ کباب", max_length=300, default="توی سایت ثبت‌نام کن، با خریدت امتیاز بگیر و از مزایای کباب و کتاب استفاده کن.")
+    kebab_promo_button = models.CharField("متن دکمهٔ معرفی سیخ کباب", max_length=80, default="آشنایی با سیخ کباب‌ها")
     wheel_cooldown_days = models.PositiveSmallIntegerField("فاصلهٔ مجاز چرخش گردونه (روز)", default=3)
     free_shipping_threshold = models.PositiveIntegerField("سقف ارسال رایگان (تومان؛ ۰=غیرفعال)", default=0)
     updated_at = models.DateTimeField("آخرین تغییر", auto_now=True)
@@ -358,6 +427,38 @@ class StoreSetting(models.Model):
             obj.save()
         return obj
     def __str__(self): return "تنظیمات فروشگاه"
+
+
+class StoreNavLink(models.Model):
+    """پیوندهای قابل مدیریت برای صفحات یا دسته‌های سفارشی در منوی اصلی."""
+    label = models.CharField("عنوان پیوند", max_length=100)
+    url = models.CharField("نشانی", max_length=300, validators=[RegexValidator(regex=r"^(?:/(?!/)|https?://)", flags=re.IGNORECASE, message="نشانی باید مسیر داخلی سایت یا پیوند HTTP/HTTPS باشد.")], help_text="نشانی داخلی مثل /books/?category=... یا نشانی کامل صفحه")
+    position = models.PositiveSmallIntegerField("ترتیب نمایش", default=0)
+    is_active = models.BooleanField("نمایش در منوی سایت", default=True)
+
+    class Meta:
+        ordering = ["position", "pk"]
+        verbose_name = "پیوند منوی سایت"
+        verbose_name_plural = "پیوندهای منوی سایت"
+
+    def __str__(self): return self.label
+
+
+class StorePage(models.Model):
+    title = models.CharField("عنوان صفحه", max_length=140)
+    slug = models.SlugField("نشانی صفحه", unique=True, allow_unicode=True)
+    intro = models.TextField("متن معرفی", blank=True)
+    books = models.ManyToManyField(Book, blank=True, related_name="custom_pages", verbose_name="کتاب‌های این صفحه")
+    position = models.PositiveSmallIntegerField("ترتیب در منو", default=0)
+    is_published = models.BooleanField("انتشار صفحه", default=True)
+    show_in_nav = models.BooleanField("نمایش در منوی اصلی", default=True)
+
+    class Meta:
+        ordering = ["position", "pk"]
+        verbose_name = "صفحهٔ سفارشی فروشگاه"
+        verbose_name_plural = "صفحه‌های سفارشی فروشگاه"
+
+    def __str__(self): return self.title
 
 
 class KebabAccount(models.Model):

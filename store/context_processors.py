@@ -1,4 +1,4 @@
-from .models import Book, Category, StoreSetting, SummaryTopic
+from .models import Book, Category, StoreNavLink, StorePage, StoreSetting, SummaryTopic
 
 
 def cart_summary(request):
@@ -17,5 +17,7 @@ def site_context(request):
     return {
         "footer_categories": Category.objects.filter(parent__isnull=True).order_by("name")[:8],
         "footer_topics": SummaryTopic.objects.all()[:8],
+        "main_nav_links": StoreNavLink.objects.filter(is_active=True),
+        "main_nav_pages": StorePage.objects.filter(is_published=True, show_in_nav=True),
         "store_settings": settings_obj,
     }

@@ -8,18 +8,33 @@ from django.contrib.auth.admin import UserAdmin
 from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Q, Sum
-from django.http import HttpResponse
+from django.http import HttpResponse, JsonResponse
 from django.shortcuts import redirect
 from django.template.response import TemplateResponse
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 from django.urls import path, reverse
 from datetime import timedelta
-from .models import Article, Author, Book, Category, Coupon, CouponRedemption, KebabAccount, KebabLedger, Membership, MembershipPlan, Order, OrderItem, PodcastEpisode, Publisher, ReturnRequest, Review, ShippingRate, StoreSetting, SupportTicket, SummaryTopic, SupplierOffer, SupplierSource, WalletAccount, WalletTransaction, WheelPrize
+from .models import Article, Author, Book, BookShelf, BookShelfItem, Category, Coupon, CouponRedemption, KebabAccount, KebabLedger, Membership, MembershipPlan, Order, OrderItem, PodcastEpisode, Publisher, ReturnRequest, Review, ShippingRate, StoreNavLink, StorePage, StoreSetting, SupportTicket, SummaryTopic, SupplierOffer, SupplierSource, WalletAccount, WalletTransaction, WheelPrize
 from .wallet_services import process_wallet_transaction, settle_order_discounts
 from .book_csv_import import BookCSVImportError, MAX_CSV_BYTES, import_books_csv
 
 logger = logging.getLogger(__name__)
+
+
+def customer_order_search_query(term):
+    fields = (
+        "customer_name", "phone", "email", "address", "postal_code", "customer_note",
+        "postal_tracking_code", "tracking_code", "shipping_method", "status",
+        "user__username", "user__first_name", "user__last_name", "user__email",
+        "items__title_snapshot", "items__book__title", "items__book__title_latin",
+        "items__book__isbn", "items__book__code", "items__book__translator",
+        "items__book__author__name", "items__book__publisher__name",
+    )
+    query = Q()
+    for field in fields:
+        query |= Q(**{f"{field}__icontains": term})
+    return query
 
 @admin.register(Book)
 class BookAdmin(admin.ModelAdmin):
@@ -28,12 +43,25 @@ class BookAdmin(admin.ModelAdmin):
     list_filter = ()
     def get_list_filter(self, request):
         return ()
-    search_fields = ("title", "isbn", "code", "author__name")
+    search_fields = ("title", "title_latin", "isbn", "code", "author__name", "translator", "publisher__name", "categories__name")
     prepopulated_fields = {"slug": ("title",)}
     filter_horizontal = ("categories",)
     list_editable = ("price", "sale_price", "stock", "is_featured")
     list_per_page = 40
     inlines = []
+
+class BookShelfItemInline(admin.TabularInline):
+    model = BookShelfItem
+    extra = 1
+    autocomplete_fields = ("book",)
+    fields = ("book", "position")
+
+@admin.register(BookShelf)
+class BookShelfAdmin(admin.ModelAdmin):
+    list_display = ("title", "position", "is_active")
+    list_editable = ("position", "is_active")
+    search_fields = ("title", "kicker")
+    inlines = (BookShelfItemInline,)
 
 class SupplierOfferInline(admin.TabularInline):
     model = SupplierOffer
@@ -48,10 +76,32 @@ BookAdmin.inlines = [SupplierOfferInline]
 
 @admin.register(Category)
 class CategoryAdmin(admin.ModelAdmin):
+    list_display = ("name", "parent", "slug")
+    list_editable = ("slug",)
+    search_fields = ("name", "slug", "parent__name")
+    list_per_page = 40
     prepopulated_fields = {"slug": ("name",)}
+
+@admin.register(StoreNavLink)
+class StoreNavLinkAdmin(admin.ModelAdmin):
+    list_display = ("label", "url", "position", "is_active")
+    list_editable = ("position", "is_active")
+    search_fields = ("label", "url")
+    ordering = ("position", "pk")
+
+@admin.register(StorePage)
+class StorePageAdmin(admin.ModelAdmin):
+    list_display = ("title", "position", "is_published", "show_in_nav")
+    list_editable = ("position", "is_published", "show_in_nav")
+    search_fields = ("title", "slug", "intro", "books__title")
+    prepopulated_fields = {"slug": ("title",)}
+    filter_horizontal = ("books",)
+    list_per_page = 40
 
 @admin.register(Publisher)
 class PublisherAdmin(admin.ModelAdmin):
+    list_display = ("name", "discount_percent")
+    list_editable = ("discount_percent",)
     prepopulated_fields = {"slug": ("name",)}
 
 @admin.register(Author)
@@ -133,6 +183,7 @@ class StoreSettingAdmin(admin.ModelAdmin):
     fieldsets = (
         ("اعلان سایت", {"fields": ("announcement",), "description": "خالی باشد نمایش داده نمی‌شود"}),
         ("سیخ کباب و گردونه", {"fields": ("kebab_per_10000", "wheel_cooldown_days")}),
+        ("معرفی سیخ کباب در صفحهٔ اصلی", {"fields": ("kebab_promo_enabled", "kebab_promo_kicker", "kebab_promo_title", "kebab_promo_text", "kebab_promo_button")}),
         ("روانشناسی فروش", {"fields": ("free_shipping_threshold",), "description": "خرید بالای این مبلغ، ارسال رایگان می‌گیرد؛ ۰ یعنی غیرفعال"}),
     )
     def has_add_permission(self, request): return False
@@ -246,11 +297,13 @@ class KababBookAdminSite(admin.AdminSite):
     def get_app_list(self, request, app_label=None):
         apps = super().get_app_list(request, app_label)
         sections = {
-            "سفارش‌ها و پشتیبانی": {"Order", "SupportTicket", "ReturnRequest", "Review", "CouponRedemption"},
-            "کتاب‌ها و محتوا": {"Book", "Category", "Publisher", "Author", "Article", "PodcastEpisode", "SummaryTopic"},
-            "قیمت و تأمین‌کننده‌ها": {"SupplierSource", "SupplierOffer"},
-            "مشتریان و امتیاز": {"WalletAccount", "WalletTransaction", "KebabAccount", "KebabLedger", "WheelPrize", "MembershipPlan", "Membership"},
-            "پیکربندی فروشگاه": {"StoreSetting", "ShippingRate", "Coupon"},
+            "کتاب‌ها و صفحهٔ اصلی": {"Book", "BookShelf", "Category", "Publisher", "Author", "StorePage"},
+            "سفارش‌ها و مرجوعی‌ها": {"Order", "ReturnRequest"},
+            "مشتریان": {"WalletAccount", "WalletTransaction", "KebabAccount", "KebabLedger", "MembershipPlan", "Membership"},
+            "بازاریابی": {"Coupon", "CouponRedemption", "WheelPrize"},
+            "محتوا و پشتیبانی": {"Article", "PodcastEpisode", "SummaryTopic", "SupportTicket", "Review"},
+            "انبار و تأمین‌کننده‌ها": {"SupplierSource", "SupplierOffer"},
+            "تنظیمات فروشگاه": {"StoreSetting", "ShippingRate", "StoreNavLink"},
         }
         sectioned = []
         used = set()
@@ -283,7 +336,9 @@ class KababBookAdminSite(admin.AdminSite):
         custom_urls = [
             path("store/", self.admin_view(self.index), name="store-dashboard"),
             path("store/customers/", self.admin_view(self.customer_list_view), name="store-customers"),
+            path("store/customers/suggest/", self.admin_view(self.customer_suggestions_view), name="store-customer-suggest"),
             path("store/orders/", self.admin_view(self.order_search_view), name="store-orders"),
+            path("store/books/suggest/", self.admin_view(self.book_suggestions_view), name="store-book-suggest"),
             path("store/order/<int:order_id>/print/", self.admin_view(self.print_order_view), name="store-order-print"),
             path("store/customers/detail/", self.admin_view(self.customer_detail_view), name="store-customer-detail"),
             path("store/suppliers/sync/", self.admin_view(self.supplier_sync_view), name="store-supplier-sync"),
@@ -332,7 +387,7 @@ class KababBookAdminSite(admin.AdminSite):
         response["Content-Disposition"] = 'attachment; filename="kababoketab-books-template.csv"'
         response.write("\ufeff")
         writer = csv.writer(response)
-        writer.writerow(["عنوان", "کد کتاب", "شابک", "نویسنده", "مترجم", "ناشر", "موضوع‌ها", "معرفی کتاب", "قیمت", "قیمت با تخفیف", "موجودی", "وزن (گرم)", "تعداد صفحه", "سال انتشار شمسی", "سال انتشار میلادی", "قطع", "نوع جلد", "نوبت چاپ", "نشانی جلد", "پیشنهاد ویژه", "الماس خرید"])
+        writer.writerow(["عنوان", "اسم لاتین", "کد کتاب", "شابک", "نویسنده", "مترجم", "ناشر", "موضوع‌ها", "معرفی کتاب", "قیمت", "موجودی", "وزن (گرم)", "تعداد جلد", "تعداد صفحه", "سال انتشار شمسی", "سال انتشار میلادی", "قطع", "نوع جلد", "سری چاپ", "نشانی جلد", "پیشنهاد ویژه", "الماس خرید"])
         return response
 
     def _permission_denied(self, request):
@@ -361,15 +416,76 @@ class KababBookAdminSite(admin.AdminSite):
         }
         return TemplateResponse(request, "admin/store_suppliers.html", context)
 
+    def book_suggestions_view(self, request):
+        term = request.GET.get("q", "").strip()
+        suggestions = []
+        if term:
+            matches = Book.objects.filter(
+                Q(title__icontains=term) | Q(title_latin__icontains=term) | Q(isbn__icontains=term) |
+                Q(code__icontains=term) | Q(author__name__icontains=term) | Q(translator__icontains=term) |
+                Q(publisher__name__icontains=term) | Q(categories__name__icontains=term)
+            ).select_related("author", "publisher").distinct().order_by("title")[:10]
+            for book in matches:
+                details = [book.title]
+                if book.author_id:
+                    details.append(book.author.name)
+                if book.publisher_id:
+                    details.append(book.publisher.name)
+                if book.title_latin:
+                    details.append(book.title_latin)
+                suggestions.append({"value": book.title, "label": " — ".join(details)})
+        return JsonResponse({"suggestions": suggestions})
+
+    def customer_suggestions_view(self, request):
+        term = request.GET.get("q", "").strip()
+        suggestions = []
+        if term:
+            matches = Order.objects.filter(customer_order_search_query(term)).select_related("user").prefetch_related(
+                "items"
+            ).distinct().order_by("-created_at")[:8]
+            for order in matches:
+                label = order.customer_name or (order.user.get_full_name() if order.user_id else "")
+                if order.phone:
+                    label = f"{label} — {order.phone}" if label else order.phone
+                item = order.items.first()
+                if item:
+                    label = f"{label} · {item.title_snapshot}" if label else item.title_snapshot
+                if label:
+                    suggestions.append({"value": order.customer_name or label, "label": f"مشتری: {label}"})
+
+            users = User.objects.filter(is_staff=False).filter(
+                Q(username__icontains=term) | Q(first_name__icontains=term) |
+                Q(last_name__icontains=term) | Q(email__icontains=term)
+            ).order_by("first_name", "last_name")[:6]
+            for user in users:
+                name = user.get_full_name() or user.username
+                label = f"{name} — {user.email}" if user.email else name
+                suggestions.append({"value": name, "label": f"مشتری: {label}"})
+
+            books = Book.objects.filter(
+                Q(title__icontains=term) | Q(title_latin__icontains=term) | Q(isbn__icontains=term) |
+                Q(author__name__icontains=term) | Q(translator__icontains=term) | Q(publisher__name__icontains=term)
+            ).select_related("author", "publisher").distinct().order_by("title")[:8]
+            for book in books:
+                label = book.title
+                if book.author_id:
+                    label += f" — {book.author.name}"
+                suggestions.append({"value": book.title, "label": f"کتاب: {label}"})
+
+        unique = []
+        seen = set()
+        for suggestion in suggestions:
+            key = (suggestion["value"], suggestion["label"])
+            if key not in seen:
+                seen.add(key)
+                unique.append(suggestion)
+        return JsonResponse({"suggestions": unique[:20]})
+
     def customer_list_view(self, request):
         term = request.GET.get("q", "").strip()
         orders = Order.objects.select_related("user").order_by("-created_at")
         if term:
-            orders = orders.filter(
-                Q(customer_name__icontains=term) | Q(phone__icontains=term) |
-                Q(email__icontains=term) | Q(user__username__icontains=term) |
-                Q(user__first_name__icontains=term) | Q(user__last_name__icontains=term)
-            )
+            orders = orders.filter(customer_order_search_query(term)).distinct()
         customers_by_phone = {}
         users_with_orders = set()
         for order in orders[:1000]:
@@ -389,8 +505,11 @@ class KababBookAdminSite(admin.AdminSite):
         if term:
             users = users.filter(
                 Q(username__icontains=term) | Q(first_name__icontains=term) |
-                Q(last_name__icontains=term) | Q(email__icontains=term)
-            )
+                Q(last_name__icontains=term) | Q(email__icontains=term) |
+                Q(orders__address__icontains=term) | Q(orders__postal_code__icontains=term) |
+                Q(orders__customer_note__icontains=term) | Q(orders__items__title_snapshot__icontains=term) |
+                Q(orders__items__book__title__icontains=term) | Q(orders__items__book__title_latin__icontains=term)
+            ).distinct()
         for user in users[:1000]:
             if user.pk in users_with_orders:
                 continue
@@ -415,11 +534,7 @@ class KababBookAdminSite(admin.AdminSite):
         end = parse_date(request.GET.get("to", ""))
         orders = Order.objects.select_related("user").prefetch_related("items").order_by("-created_at")
         if term:
-            orders = orders.filter(
-                Q(tracking_code__icontains=term) | Q(phone__icontains=term) |
-                Q(customer_name__icontains=term) | Q(user__username__icontains=term) |
-                Q(user__first_name__icontains=term) | Q(user__last_name__icontains=term)
-            )
+            orders = orders.filter(customer_order_search_query(term)).distinct()
         if start:
             orders = orders.filter(created_at__date__gte=start)
         if end:

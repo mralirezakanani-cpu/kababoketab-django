@@ -1,10 +1,12 @@
 /* Storefront layout inspired by modern Iranian bookshops. Brand mark and palette stay intact. */
 .header{min-height:92px}
+.brand-logo{display:block;width:250px;max-width:100%;height:auto;margin-inline:auto}
 .search{width:min(420px,100%);height:44px;background:#fff;border-color:#dedede;border-radius:4px}
 .search:focus-within{border-color:var(--teal);box-shadow:0 0 0 3px var(--teal-light)}
 .search button{min-width:46px;color:#fff;background:var(--teal);font-size:20px}
 .search button:hover{background:var(--teal-dark);color:#fff}
 .navlinks{gap:0;overflow:visible}
+.navlinks{justify-content:flex-start}
 .navlinks>a,.nav-dropdown>summary{min-height:48px;display:flex;align-items:center;color:#fff;padding:9px 16px;font-size:13px;font-weight:700;white-space:nowrap;cursor:pointer}
 .navlinks>a:hover,.nav-dropdown>summary:hover,.navlinks>a.active{background:var(--red-dark);color:#fff}
 .nav-dropdown{position:relative;flex:0 0 auto}
@@ -77,3 +79,28 @@
 @media(max-width:700px){.header{grid-template-columns:1fr auto;grid-template-rows:auto auto;gap:9px}.header-account{grid-column:1;grid-row:2}.search{grid-column:1/-1;grid-row:3;justify-self:stretch;width:100%;max-width:none}.navlinks{overflow:visible;white-space:normal;flex-wrap:wrap}.nav-dropdown{position:static}.mega-menu{position:absolute;right:3%;left:3%;top:100%;width:auto;max-height:70vh;overflow:auto;grid-template-columns:repeat(2,minmax(0,1fr));white-space:normal}.nav{position:sticky}.home-hero{grid-template-columns:1fr minmax(120px,.5fr);gap:10px;min-height:280px;padding:25px 5%}.hero-copy h1{font-size:25px}.hero-book{width:125px;height:175px}.hero-book b{font-size:19px}.category-tiles{grid-template-columns:repeat(3,minmax(0,1fr))}.trust-row{grid-template-columns:repeat(2,1fr)}.trust-row>div:nth-child(2){border-left:0}.trust-row>div:nth-child(-n+2){border-bottom:1px solid var(--line)}.kebab-promo{flex-wrap:wrap}.kebab-promo>.btn{margin-right:auto}}
 @media(max-width:480px){.header{grid-template-columns:1fr;grid-template-rows:auto auto auto}.brand{grid-column:1;grid-row:1}.header-account{grid-column:1;grid-row:2;justify-content:center}.search{grid-column:1;grid-row:3}.home-hero{grid-template-columns:1fr;min-height:0}.hero-copy h1{font-size:23px}.hero-aside{display:none}.category-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.trust-row>div{font-size:10px}.mega-menu{grid-template-columns:1fr 1fr;padding:12px;gap:8px}.mega-menu section>a{font-size:11px}.book-shelf>.bookcard{flex-basis:158px}.book-shelf .cover{height:170px}.publisher-strip{grid-template-columns:repeat(2,minmax(0,1fr))}.kebab-promo{padding:15px}.kebab-promo h2{font-size:16px}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.category-tile,.bookcard,a,button{transition:none!important}.category-tile:hover,.bookcard:hover{transform:none}}
+
+.bookinfo .book-latin-title{direction:ltr;text-align:center;color:#858585;font-size:12px;line-height:1.5;margin:-7px 0 7px}.productbody .book-latin-detail{direction:ltr;text-align:center;color:#858585;font-size:16px;line-height:1.5;margin:-10px 0 16px}
+
+/* Product layout keeps the cover on the right and its readable details beside it. */
+.productdetail{direction:rtl;grid-template-columns:minmax(180px,.68fr) minmax(0,2fr);gap:22px;padding:20px;background:#fff;border:1px solid #e4e9e5;border-radius:14px;box-shadow:0 8px 24px #20352a0c}
+.productcover{grid-column:1;min-height:0;padding:12px;border:1px solid #e4ebe6;border-radius:10px;background:linear-gradient(160deg,#f7faf8,#fff)}
+.productcover img{width:100%;height:auto;max-height:560px;max-width:100%;object-fit:contain;mix-blend-mode:multiply}
+.productbody{grid-column:2;min-width:0}
+.productbody h1{margin:0 0 4px;text-align:right;font-size:24px;line-height:1.7;color:var(--ink)}
+.productbody .book-latin-detail{margin:2px 0 14px;text-align:right;direction:ltr;color:#64736c;font-size:15px;line-height:1.7}
+.productprice{text-align:right;margin:8px 0 14px}
+.productbody .stock{text-align:right}
+.productbody .product-actions form{justify-content:flex-start}
+@media(max-width:760px){.productdetail{grid-template-columns:minmax(135px,.62fr) minmax(0,1.8fr);gap:14px;padding:12px;border-radius:12px}.productcover{grid-column:1;grid-row:auto;padding:7px}.productcover img{max-height:390px}.productbody{grid-column:2;grid-row:auto}.productbody h1{font-size:19px;line-height:1.65}.productbody .book-latin-detail{font-size:14px;margin:2px 0 10px}.productprice{font-size:13px}.currentprice strong{font-size:18px}.bookfacts>div{grid-template-columns:108px 1fr}.bookfacts b,.bookfacts span{font-size:12px}.productbody .product-actions form{justify-content:flex-start}}
+@media(max-width:440px){.productdetail{grid-template-columns:minmax(105px,.55fr) minmax(0,1.8fr);gap:10px;padding:9px}.productcover{padding:5px}.productcover img{max-height:330px}.productbody h1{font-size:16px;line-height:1.55}.productbody .book-latin-detail{font-size:12px}.productbody .product-actions form{gap:5px}.product-actions .addbtn{padding:8px 12px;font-size:12px}.bookfacts>div{grid-template-columns:96px 1fr}.bookfacts b,.bookfacts span{font-size:11px;padding:4px}}
+.why-kabab{margin-top:42px;padding:0 0 24px}
+.why-kabab>h2{display:flex;align-items:center;justify-content:center;min-height:110px;margin:0;padding:24px;text-align:center;background:#e97b20;color:#fff;font-size:25px;line-height:1.8}
+.why-kabab-card{margin-top:28px;padding:22px 28px;background:#fff;border-radius:10px;box-shadow:0 9px 22px #df282d24}
+.why-kabab-card ul{margin:0;padding:0 20px 0 0}
+.why-kabab-card li{padding:7px 0;color:#242424;font-size:18px;line-height:2}
+.why-kabab-card li::marker{color:#df282d}
+.why-kabab-card b{font-weight:800}
+@media(max-width:700px){.why-kabab{margin-top:30px;padding-bottom:15px}.why-kabab>h2{min-height:92px;padding:18px 14px;font-size:20px}.why-kabab-card{margin-top:18px;padding:16px 18px}.why-kabab-card li{font-size:15px;line-height:1.9}}
+@media(max-width:760px){.brand-logo{width:250px}}
+@media(max-width:480px){.brand-logo{width:235px}}
