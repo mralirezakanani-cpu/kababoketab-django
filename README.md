@@ -28,11 +28,16 @@
 
 ## اجرا در ویندوز
 
-    cd outputs/kababoketab_django
+از PostgreSQL 15 یا جدیدتر استفاده کنید. فایل `.env` محلی را از نمونه بسازید، مقدارهای رمز و پایگاه داده را خودتان تنظیم کنید و آن را به Git اضافه نکنید:
+
+    Copy-Item .env.example .env
+    py -c "from django.core.management.utils import get_random_secret_key; print(get_random_secret_key())"
+
+خروجی فرمان را به‌عنوان `DJANGO_SECRET_KEY` در `.env` قرار دهید. پس از ساخت پایگاه دادهٔ `kababoketab` و تنظیم رمز کاربر، اجرا:
+
     py -m venv .venv
     .\.venv\Scripts\Activate.ps1
     pip install -r requirements.txt
-    python manage.py makemigrations store
     python manage.py migrate
     python manage.py seed_taxonomy
     python manage.py seed_real_books
@@ -40,12 +45,41 @@
     python manage.py createsuperuser
     python manage.py runserver
 
+اگر برای توسعهٔ محلی PostgreSQL در دسترس نیست، می‌توان موقتاً از پایگاه SQLite کپی‌شده استفاده کرد: در `.env` مقدار `DJANGO_DATABASE=sqlite` بگذارید. محیط تولید همیشه PostgreSQL می‌خواهد.
+
 ورود مدیر از مسیر `/admin/` است. در داشبورد، بخش «مشتریان» امکان جست‌وجوی مشتریان ثبت‌نامی و مهمان را فراهم می‌کند؛ پروندهٔ مشتری شامل سفارش‌های ثبت‌شده با همان موبایل و تیکت‌های حساب کاربری است. اگر حساب مدیر ندارید، با `python manage.py createsuperuser` آن را بسازید.
 
 نشانی محلی: http://127.0.0.1:8000/  
 پنل مدیریت: http://127.0.0.1:8000/admin/
 
 فرمان `seed_real_books` پنج فهرست کتاب را با عنوان و قیمت مشاهده‌شده در سایت اصلی وارد می‌کند؛ اطلاعات کامل شناسنامهٔ کتاب «نامزد آقای مترجم» نیز از صفحهٔ محصول گرفته شده است. `seed_shipping_rates` روش‌های ارسال و قیمت‌های پایهٔ سند را وارد می‌کند. هزینهٔ هر کیلوگرم اضافه را در پنل مدیریت تنظیم کنید؛ مقدار دقیق آن در سند ارائه نشده است. بعد از ورود به admin می‌توانید موجودی، وزن، قیمت و داده‌های دیگر را ویرایش کنید. سپس مقاله‌ها، اپیزودها و پلن‌های عضویت را اضافه کنید.
+
+## تنظیمات و استقرار
+
+- `config.settings.development` برای کار محلی و `config.settings.production` برای استقرار است. تنظیم تولید `DEBUG=False` دارد و اگر کلید، میزبان مجاز یا اطلاعات PostgreSQL تنظیم نشده باشد، شروع برنامه را متوقف می‌کند.
+- متغیرهای محیطی می‌توانند از `.env` خوانده شوند. فایل واقعی `.env`، فایل‌های محیطی، لاگ و نسخه‌های پشتیبان در `.gitignore` هستند؛ فقط `.env.example` بدون رمز نمونه در مخزن نگه داشته می‌شود.
+- برای تولید، متغیرهای `DJANGO_SECRET_KEY`، `DJANGO_ALLOWED_HOSTS`، `DJANGO_CSRF_TRUSTED_ORIGINS` و `DB_*` را در محیط سرویس یا فایل محیطی خارج از مخزن تنظیم کنید. کاربر پایگاه داده فقط باید دسترسی لازم برنامه را داشته باشد.
+- Static در `static/` توسعه و `staticfiles/` تولید نگهداری می‌شود؛ `collectstatic` خروجی را برای Nginx یا WhiteNoise آماده می‌کند. Media جدا از کد در `media/` قرار می‌گیرد و فایل CSV در زمان پردازش ذخیره نمی‌شود.
+- برای Linux VPS نمونه‌های Nginx و systemd در `deploy/` قرار دارند. پس از نصب وابستگی‌ها، اجرای migrationها و `collectstatic`، سرویس را با Gunicorn بالا بیاورید و Nginx را برای HTTPS، فایل‌های استاتیک و پراکسی تنظیم کنید. در هاست‌های Django نیز کافی است محیط تولید، PostgreSQL و مسیرهای static/media را متناسب با میزبان فراهم کنید.
+- پیش از انتشار، این بررسی را با متغیرهای تولید معتبر اجرا کنید: `python manage.py check --deploy --settings=config.settings.production`.
+
+برای انتقال رکوردهای SQLite موجود به PostgreSQL، ابتدا در محیط توسعه با `DJANGO_DATABASE=sqlite` از دیتابیس نسخهٔ مستقل خروجی بگیرید. فایل fixture شامل اطلاعات حساب‌ها و سفارش‌ها است؛ آن را بیرون از مخزن نگه دارید و پس از انتقال امن پاک کنید:
+
+    python manage.py dumpdata --natural-foreign --natural-primary --exclude contenttypes --exclude auth.permission --exclude sessions --output="$env:TEMP\kababoketab-data.json"
+
+سپس در `.env` مقدار `DJANGO_DATABASE=postgresql` را بگذارید، پایگاه PostgreSQL را migrate کنید و داده را بارگذاری کنید:
+
+    python manage.py migrate
+    python manage.py loaddata "$env:TEMP\kababoketab-data.json"
+
+## پشتیبان‌گیری و بازیابی
+
+فایل‌های Media و دیتابیس را در مقصدی خارج از مخزن و با دسترسی محدود نگه دارید. برای PostgreSQL از فایل `PGPASSFILE` با مجوز `0600` استفاده کنید تا رمز در خط فرمان یا لاگ قرار نگیرد:
+
+    pg_dump --format=custom --no-owner --file=/var/backups/kababoketab/db-YYYYMMDD.dump --host="$DB_HOST" --username="$DB_USER" "$DB_NAME"
+    tar -czf /var/backups/kababoketab/media-YYYYMMDD.tar.gz -C /srv/kababoketab media
+
+برای بازیابی، ابتدا نسخهٔ پشتیبان را در یک پایگاه هدف جداگانه بررسی کنید؛ سپس با `pg_restore --clean --if-exists --no-owner --dbname="$DB_NAME"` پایگاه را بازیابی و فایل media را در ریشهٔ پروژه استخراج کنید. بازیابی روی پایگاه اصلی، داده‌های فعلی را جایگزین می‌کند.
 
 ## به‌روزرسانی خودکار قیمت و موجودی (سه تأمین‌کننده واقعی)
 
@@ -82,6 +116,6 @@
 - پیامک، ایمیل تراکنشی، تیکت دوطرفه با پاسخ‌گویی و اتصال پنل رهگیری پست نیازمند سرویس و کلیدهای فروشنده است.
 - گردش کار مرجوعی و بازپرداخت در مدل درخواست مرجوعی قابل گسترش است، اما فرم ثبت و تأیید عملیاتی نیازمند سیاست نهایی فروشگاه است.
 - جلد کتاب‌ها از نشانی عمومی ققنوس نمایش داده می‌شود و به در دسترس بودن تصاویر در منبع وابسته است.
-- تنظیمات توسعه از SQLite استفاده می‌کنند. پیش از استقرار، SECRET_KEY، DEBUG، میزبان‌های مجاز، HTTPS، پایگاه دادهٔ PostgreSQL، پشتیبان‌گیری و سیاست حریم خصوصی را پیکربندی کنید.
+- نسخهٔ قبلی پروژه از SQLite استفاده می‌کرد؛ فایل دیتابیس در نسخهٔ مستقل نگه داشته شده تا در صورت نیاز با تنظیم `DJANGO_DATABASE=sqlite` برای توسعه یا خروجی‌گرفتن داده‌های موجود استفاده شود. محیط پیش‌فرض و تولید اکنون PostgreSQL است.
 
 

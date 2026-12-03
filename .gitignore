@@ -14,7 +14,15 @@ media/
 
 # Environment & secrets
 .env
+.env.*
+!.env.example
 *.local
+*.log
+*.dump
+backups/
+.coverage
+.pytest_cache/
+.mypy_cache/
 
 # IDE / OS
 .vscode/

@@ -1,9 +1,14 @@
+import csv
+import io
+import logging
+
 from django.contrib import admin, messages
 from django.contrib.auth import get_user_model
 from django.contrib.auth.admin import UserAdmin
 from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Q, Sum
+from django.http import HttpResponse
 from django.shortcuts import redirect
 from django.template.response import TemplateResponse
 from django.utils import timezone
@@ -12,6 +17,9 @@ from django.urls import path, reverse
 from datetime import timedelta
 from .models import Article, Author, Book, Category, Coupon, CouponRedemption, KebabAccount, KebabLedger, Membership, MembershipPlan, Order, OrderItem, PodcastEpisode, Publisher, ReturnRequest, Review, ShippingRate, StoreSetting, SupportTicket, SummaryTopic, SupplierOffer, SupplierSource, WalletAccount, WalletTransaction, WheelPrize
 from .wallet_services import process_wallet_transaction, settle_order_discounts
+from .book_csv_import import BookCSVImportError, MAX_CSV_BYTES, import_books_csv
+
+logger = logging.getLogger(__name__)
 
 @admin.register(Book)
 class BookAdmin(admin.ModelAdmin):
@@ -279,8 +287,57 @@ class KababBookAdminSite(admin.AdminSite):
             path("store/order/<int:order_id>/print/", self.admin_view(self.print_order_view), name="store-order-print"),
             path("store/customers/detail/", self.admin_view(self.customer_detail_view), name="store-customer-detail"),
             path("store/suppliers/sync/", self.admin_view(self.supplier_sync_view), name="store-supplier-sync"),
+            path("store/books/import-csv/", self.admin_view(self.book_csv_import_view), name="store-book-csv-import"),
+            path("store/books/import-csv/template/", self.admin_view(self.book_csv_template_view), name="store-book-csv-template"),
         ]
         return custom_urls + super().get_urls()
+
+    def book_csv_import_view(self, request):
+        if not request.user.has_perm("store.change_book"):
+            return self._permission_denied(request)
+        errors = []
+        if request.method == "POST":
+            uploaded_file = request.FILES.get("csv_file")
+            if not uploaded_file:
+                errors = ["یک فایل CSV انتخاب کنید."]
+            elif not uploaded_file.name.lower().endswith(".csv"):
+                errors = ["فقط فایل با پسوند CSV پذیرفته می‌شود."]
+            elif uploaded_file.size > MAX_CSV_BYTES:
+                errors = ["حجم فایل باید کمتر از ۵ مگابایت باشد."]
+            else:
+                try:
+                    result = import_books_csv(uploaded_file)
+                except BookCSVImportError as exc:
+                    errors = exc.errors
+                except Exception as exc:
+                    logger.error("Book CSV import failed (%s).", type(exc).__name__)
+                    errors = ["ورود فایل انجام نشد. ساختار فایل و مقادیر را بررسی کنید؛ جزئیات فنی بدون داده‌های محرمانه در گزارش برنامه ثبت شد."]
+                else:
+                    messages.success(request, f"ورود CSV انجام شد؛ {result['created']} کتاب تازه و {result['updated']} کتاب به‌روزشده.")
+                    return redirect("admin:store-book-csv-import")
+        context = {
+            **self.each_context(request),
+            "title": "بارگذاری گروهی کتاب‌ها با CSV",
+            "opts": Book._meta,
+            "has_permission": True,
+            "errors": errors,
+            "max_upload_mb": MAX_CSV_BYTES // (1024 * 1024),
+        }
+        return TemplateResponse(request, "admin/store/book_csv_import.html", context)
+
+    def book_csv_template_view(self, request):
+        if not request.user.has_perm("store.change_book"):
+            return self._permission_denied(request)
+        response = HttpResponse(content_type="text/csv; charset=utf-8")
+        response["Content-Disposition"] = 'attachment; filename="kababoketab-books-template.csv"'
+        response.write("\ufeff")
+        writer = csv.writer(response)
+        writer.writerow(["عنوان", "کد کتاب", "شابک", "نویسنده", "مترجم", "ناشر", "موضوع‌ها", "معرفی کتاب", "قیمت", "قیمت با تخفیف", "موجودی", "وزن (گرم)", "تعداد صفحه", "سال انتشار شمسی", "سال انتشار میلادی", "قطع", "نوع جلد", "نوبت چاپ", "نشانی جلد", "پیشنهاد ویژه", "الماس خرید"])
+        return response
+
+    def _permission_denied(self, request):
+        messages.error(request, "برای مدیریت کتاب‌ها دسترسی لازم را ندارید.")
+        return redirect("admin:index")
 
     def supplier_sync_view(self, request):
         """اجرای همگام‌سازی منبع از داخل پنل (صفحهٔ مدیریت قیمت)."""
@@ -292,9 +349,10 @@ class KababBookAdminSite(admin.AdminSite):
             apply_flag = request.POST.get("apply") == "on"
             try:
                 call_command("sync_supplier_catalogs", source=slug if slug else None, apply=apply_flag)
-                self.message_user(request, f"همگام‌سازی {slug or 'همهٔ منبع‌ها'} انجام شد.")
+                messages.success(request, f"همگام‌سازی {slug or 'همهٔ منبع‌ها'} انجام شد.")
             except Exception as exc:
-                self.message_user(request, f"خطا در همگام‌سازی: {exc}", level=messages.ERROR)
+                logger.error("Supplier sync failed (%s).", type(exc).__name__)
+                messages.error(request, "همگام‌سازی انجام نشد؛ تنظیمات منبع و گزارش فنی را بررسی کنید.")
             return redirect(reverse("admin:store-supplier-sync"))
         sources = SS.objects.all().order_by("name")
         context = {
